@@ -2140,16 +2140,34 @@ test_dontcache_io(void)
 	return 1;
 }
 
+/*
+ * Use a temporary file to test RWF_WRITETHROUGH so as to not modify the
+ * original. This is so that fsx expected contents and the actual contents
+ * of the original file don't go out of sync
+ */
 int
 test_writethrough_io(void)
 {
 	char buf[4096];
+	char tmpname[PATH_MAX];
+	int tmp_fd;
 	struct iovec iov = { .iov_base = buf, .iov_len = sizeof(buf) };
 	int ret, e;
 
+	snprintf(tmpname, sizeof(tmpname), "%s.fsx.XXXXXX", fname);
+
+	tmp_fd = mkstemp(tmpname);
+	if (fd < 0) {
+		perror("test_writethrough_io: mkstemp() failed\n");
+		exit(132);
+	}
+
 	memset(buf, '\0', sizeof(buf));
-	ret = pwritev2(fd, &iov, 1, 0, RWF_WRITETHROUGH);
+	ret = pwritev2(tmp_fd, &iov, 1, 0, RWF_WRITETHROUGH);
 	e = ret < 0 ? errno : 0;
+
+	close(tmp_fd);
+
 	if (e == EOPNOTSUPP) {
 		if (!quiet)
 			fprintf(stderr,
