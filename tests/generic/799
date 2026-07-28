@@ -1,0 +1,76 @@
+#! /bin/bash
+# SPDX-License-Identifier: GPL-2.0
+# Copyright (c) 2026 IBM Corporation.  All Rights Reserved.
+#
+# FS QA Test No. 799
+#
+# Test isize persistence across mount cycles with partial and full block writes,
+# when doing WRITETHROUGH IO.
+#
+. ./common/preamble
+_begin_fstest quick
+
+# Import common functions.
+. ./common/filter
+
+# Modify as appropriate.
+_require_scratch
+_require_xfs_io_command "fsync"
+
+_scratch_mkfs >> $seqres.full 2>&1
+_scratch_mount
+
+# Get filesystem block size
+bsize=$(_get_file_block_size $SCRATCH_MNT)
+half_bs=$((bsize / 2))
+
+testfile=$SCRATCH_MNT/testfile
+
+XFS_IO_PROG="/home/ojas/workspace/sources/xfsprogs-dev/io/xfs_io"
+
+isize_grow_test() {
+	local first_cmd="$1"
+	echo "Command used to initally create the file: $first_cmd" >> $seqres.full
+
+	echo "Writing/Fallocating $half_bs bytes" >> $seqres.full
+	$XFS_IO_PROG -t -f -c "$first_cmd 0 $half_bs" -c "fsync" $testfile >> $seqres.full
+
+	isize_before=$(stat -c %s $testfile)
+	echo "isize before cycle mount: $isize_before" >> $seqres.full
+
+	_scratch_cycle_mount
+
+	isize_after=$(stat -c %s $testfile)
+	echo "isize after cycle mount: $isize_after" >> $seqres.full
+
+	if [ $isize_after -ne $half_bs ]; then
+		_fail "isize mismatch after first cycle mount: expected $half_bs, got $isize_after"
+	fi
+
+	echo "Writing/Fallocating $bsize bytes" >> $seqres.full
+	$XFS_IO_PROG -f -c "pwrite -T -V1 0 $bsize" -c "fsync" $testfile >> $seqres.full
+
+	isize_before=$(stat -c %s $testfile)
+	echo "isize before second cycle mount: $isize_before" >> $seqres.full
+
+	_scratch_cycle_mount
+
+	isize_after=$(stat -c %s $testfile)
+	echo "isize after second cycle mount: $isize_after" >> $seqres.full
+
+	if [ $isize_after -ne $bsize ]; then
+		_fail "isize mismatch after second cycle mount: expected $bsize, got $isize_after"
+	fi
+}
+
+#
+# We test 2 scenarios, first is extending isize via writethrough IO within a
+# written block and second is withing an unwritten block.
+#
+
+isize_grow_test "pwrite -V1 -T"
+isize_grow_test "falloc"
+
+# success, all done
+echo "Silence is golden"
+_exit 0
