@@ -80,7 +80,7 @@ struct log_entry {
 	enum opflags flags;
 };
 
-#define	LOGSIZE	10000
+#define	LOGSIZE	100000
 
 struct log_entry	oplog[LOGSIZE];	/* the log */
 int			logptr = 0;	/* current position in log */
@@ -848,17 +848,20 @@ doread(unsigned offset, unsigned size, int flags)
 	if (size == 0) {
 		if (!quiet && testcalls > simulatedopcount && !o_direct)
 			prt("skipping zero size read\n");
-		log4(OP_READ, offset, size, FL_SKIPPED);
+		log4((flags & RWF_DONTCACHE) ? OP_READ_DONTCACHE : OP_READ,
+		     offset, size, FL_SKIPPED);
 		return;
 	}
 	if (size + offset > file_size) {
 		if (!quiet && testcalls > simulatedopcount)
 			prt("skipping seek/read past end of file\n");
-		log4(OP_READ, offset, size, FL_SKIPPED);
+		log4((flags & RWF_DONTCACHE) ? OP_READ_DONTCACHE : OP_READ,
+		     offset, size, FL_SKIPPED);
 		return;
 	}
 
-	log4(OP_READ, offset, size, FL_NONE);
+	log4((flags & RWF_DONTCACHE) ? OP_READ_DONTCACHE : OP_READ,
+	     offset, size, FL_NONE);
 
 	if (testcalls <= simulatedopcount)
 		return;
@@ -1155,7 +1158,12 @@ dowrite(unsigned offset, unsigned size, int flags)
 	if (size == 0) {
 		if (!quiet && testcalls > simulatedopcount && !o_direct)
 			prt("skipping zero size write\n");
-		log4(OP_WRITE, offset, size, FL_SKIPPED);
+		if (flags & RWF_ATOMIC)
+			log4(OP_WRITE_ATOMIC, offset, size, FL_SKIPPED);
+		else if (flags & RWF_DONTCACHE)
+			log4(OP_WRITE_DONTCACHE, offset, size, FL_SKIPPED);
+		else
+			log4(OP_WRITE, offset, size, FL_SKIPPED);
 		return;
 	}
 
@@ -1163,6 +1171,8 @@ dowrite(unsigned offset, unsigned size, int flags)
 		log4(OP_WRITE_ATOMIC, offset, size, FL_NONE);
 	else if (flags & RWF_WRITETHROUGH)
 		log4(OP_WRITE_THROUGH, offset, size, FL_NONE);
+	else if (flags & RWF_DONTCACHE)
+		log4(OP_WRITE_DONTCACHE, offset, size, FL_NONE);
 	else
 		log4(OP_WRITE, offset, size, FL_NONE);
 
@@ -2017,13 +2027,16 @@ do_copy_range(unsigned offset, unsigned length, unsigned dest)
 		if (nr < 0) {
 			if (errno != EAGAIN || tries++ >= 300)
 				break;
+		} else if (nr == 0) {
+			/* EOF on source - nothing to copy, skip silently */
+			break;
 		} else if (nr > olen) {
 			prt("copy range: 0x%x to 0x%x at 0x%x\n", offset,
 					offset + length, dest);
 			prt("do_copy_range: asked %u, copied %u??\n",
 					olen, nr);
 			report_failure(161);
-		} else if (nr > 0)
+		} else
 			olen -= nr;
 	}
 	if (nr < 0) {
